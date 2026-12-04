@@ -279,6 +279,9 @@ check("dettaglio: formato % fino a 2 decimali senza zeri inutili",
 _html = dettaglio.style_dettaglio(d24).to_html()
 check("dettaglio: tre colonne importo formattate in €",
       "€" in _html and all(c in _html for c in dettaglio.EURO_COLS))
+_html_sel = dettaglio.style_dettaglio(d24, ["UNA"]).to_html()
+check("dettaglio: testo nero sulla riga evidenziata",
+      "background-color: #fff3c4" in _html_sel and "color: #000000" in _html_sel)
 camp = d24.iloc[0]
 src = m24[m24["produttore"].eq(camp["Cod. produttore"])].iloc[0]
 check("dettaglio: Margine vend % = (venduto - costo)/venduto",

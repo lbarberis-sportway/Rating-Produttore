@@ -73,7 +73,7 @@ def style_dettaglio(d: pd.DataFrame, evidenzia: list[str] | None = None):
     """Stile della tabella dettaglio: importi in euro e riga selezionata evidenziata."""
     def _evidenzia(row):
         if evidenzia and row["Cod. produttore"] in evidenzia:
-            return ["background-color: #fff3c4"] * len(row)
+            return ["background-color: #fff3c4; color: #000000"] * len(row)
         return [""] * len(row)
 
     fmt = {c: _fmt_euro for c in EURO_COLS if c in d.columns}
