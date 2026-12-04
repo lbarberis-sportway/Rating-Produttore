@@ -11,7 +11,8 @@ import streamlit as st
 from modules.ratings import nc_sconosciuti, season_pairs, single_seasons
 from modules.ui import filtri, tabella_rating, dettaglio
 
-st.set_page_config(page_title="Rating Produttore", layout="wide")
+st.set_page_config(page_title="Rating Produttore", layout="wide",
+                   page_icon="logo.png")
 
 # CSS per la stampa (Ctrl+P): niente sidebar/header, layout compatto, landscape
 st.markdown("""

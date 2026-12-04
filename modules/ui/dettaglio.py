@@ -81,27 +81,39 @@ def style_dettaglio(d: pd.DataFrame, evidenzia: list[str] | None = None):
     return d.style.apply(_evidenzia, axis=1).format(fmt, na_rep="")
 
 
-def _grafico_rating(metrics: pd.DataFrame, stagione: str,
-                    evidenzia: list[str] | None = None) -> None:
-    """Grafico produttore x rating; se un produttore e' selezionato in tabella
-    RATING% la sua barra viene evidenziata."""
+def build_grafico_rating(metrics: pd.DataFrame, stagione: str,
+                         evidenzia: list[str] | None = None):
+    """Costruisce il grafico produttore × rating.
+
+    Il produttore selezionato viene evidenziato con un bordo sulla barra
+    esistente: nessuna seconda traccia, quindi la lunghezza non cambia.
+    """
     g = metrics[metrics["produttore"].ne("")]
     if g.empty:
-        return
+        return None
     gr = px.bar(g, x="produttore", y="rating %",
                 color="rating %", color_continuous_scale="RdYlGn",
                 labels={"produttore": "Produttore", "rating %": "RATING %"},
                 title=f"{stagione} — produttore × rating")
     gr.update_layout(height=420, xaxis_tickangle=-90)
     if evidenzia:
-        sel = g[g["produttore"].isin(evidenzia)]
-        if not sel.empty:
-            gr.add_bar(x=sel["produttore"], y=sel["rating %"], name="Selezionato",
-                       marker_color="#f59e0b", marker_line_color="#b45309",
-                       marker_line_width=2,
-                       hovertemplate="%{x}<br>Rating %{y:.2f}%<extra></extra>")
-            gr.update_layout(showlegend=False)
-    st.plotly_chart(gr, width="stretch")
+        selezionati = set(evidenzia)
+        produttori = g["produttore"].astype(str)
+        gr.data[0].marker.line.color = [
+            "#b45309" if p in selezionati else "rgba(0,0,0,0)" for p in produttori
+        ]
+        gr.data[0].marker.line.width = [
+            3 if p in selezionati else 0 for p in produttori
+        ]
+    return gr
+
+
+def _grafico_rating(metrics: pd.DataFrame, stagione: str,
+                    evidenzia: list[str] | None = None) -> None:
+    """Mostra il grafico con l'evidenziazione senza aggiungere barre."""
+    gr = build_grafico_rating(metrics, stagione, evidenzia)
+    if gr is not None:
+        st.plotly_chart(gr, width="stretch")
 
 
 def export_frame(metrics: pd.DataFrame, cond: pd.DataFrame | None,

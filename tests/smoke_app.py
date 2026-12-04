@@ -158,6 +158,9 @@ check("margine vend %: formula su somme per produttore/stagione",
 at = AppTest.from_file(str(BASE / "app.py"), default_timeout=300)
 at.run()
 check("app: nessun errore", not len(at.exception), str(at.exception[0]) if at.exception else "")
+check("app: logo presente e usato come favicon",
+      (BASE / "logo.png").exists()
+      and "page_icon=\"logo.png\"" in (BASE / "app.py").read_text(encoding="utf-8"))
 
 subs = [h.body for h in at.main.subheader]
 heads = " ".join(subs)
@@ -287,5 +290,18 @@ check("export: colonna Margine vend % presente", "Margine vend %" in exp.columns
 check("export: Margine vend % conforme al dettaglio",
       abs(float(exp.iloc[0]["Margine vend %"]) - float(m24.iloc[0]["margine %"])) < 0.01)
 check("export: colonna Marca rimossa", "marca" not in exp.columns, str(list(exp.columns)))
+
+# grafico: evidenziare senza aggiungere una seconda barra (rating non raddoppiato)
+fig = dettaglio.build_grafico_rating(m24, "AI24", ["UNA"])
+check("grafico: una sola traccia bar", len(fig.data) == 1 and fig.data[0].type == "bar")
+xs = list(fig.data[0].x)
+idx = xs.index("UNA")
+larghezze = list(fig.data[0].marker.line.width)
+check("grafico: bordo solo sul produttore selezionato",
+      larghezze[idx] == 3 and all(w == 0 for i, w in enumerate(larghezze) if i != idx))
+check("grafico: colore del bordo evidenziato",
+      fig.data[0].marker.line.color[idx] == "#b45309")
+check("grafico: numero di barre invariato",
+      len(fig.data[0].y) == len(m24[m24["produttore"].ne("")]))
 
 print("\nTUTTI I CHECK SUPERATI")
