@@ -166,6 +166,55 @@ def nc_sconosciuti() -> list[str]:
                   if m and m != "NAN" and m not in mappa)
 
 
+def ripartisci_nc(nc: pd.DataFrame, mavm01: pd.DataFrame) -> pd.DataFrame:
+    """Ripartisce le NC con cat_omo 'ALL' tra le categorie del produttore.
+
+    Il peso e' il VALORE acquistato (imponibile del mavm01) per
+    (stagione, produttore, cat_omo), non la quantita'. Le NC con categoria
+    specifica restano invariate; se il produttore non ha acquisti la NC resta
+    'ALL' per non perderla. Il totale per (stagione, produttore) non cambia.
+
+    `mavm01` va passato filtrato con tutti i filtri attivi TRANNE la categoria
+    omogenea: altrimenti il peso sarebbe sempre 100% sulla categoria selezionata
+    e la ripartizione non avrebbe effetto.
+    """
+    if nc is None or nc.empty:
+        return pd.DataFrame(columns=_NC_COLS)
+
+    pesi = pd.Series(dtype=float)
+    if mavm01 is not None and not mavm01.empty:
+        w = mavm01.copy()
+        w["produttore"] = w["produttore"].astype(str).str.strip().str.upper()
+        w["stagione"] = w["stagione"].astype(str).str.strip().str.upper()
+        w["cat_omo"] = cat_omo(w["cat_merc"])
+        w["imponibile"] = (pd.to_numeric(w["imponibile"], errors="coerce")
+                           .fillna(0).clip(lower=0))
+        pesi = w.groupby(["stagione", "produttore", "cat_omo"])["imponibile"].sum()
+
+    righe = []
+    for r in nc.itertuples(index=False):
+        stagione = str(r.stagione).strip().upper()
+        produttore = str(r.produttore).strip().upper()
+        categoria = str(r.cat_omo).strip().upper()
+        valore = float(r.nc)
+        if categoria != "ALL":
+            righe.append((stagione, produttore, categoria, valore))
+            continue
+        try:
+            sub = pesi.loc[stagione, produttore]
+        except KeyError:
+            sub = None
+        if sub is None or sub.empty or float(sub.sum()) <= 0:
+            righe.append((stagione, produttore, "ALL", valore))
+            continue
+        tot = float(sub.sum())
+        for cat, peso in sub.items():
+            if float(peso) > 0:
+                righe.append((stagione, produttore, str(cat),
+                              valore * float(peso) / tot))
+    return pd.DataFrame(righe, columns=_NC_COLS)
+
+
 # ---------------------------------------------------------------------------
 # Aggregazione
 # ---------------------------------------------------------------------------
@@ -230,7 +279,11 @@ def _season_end_mask(stag: pd.Series, dates: pd.Series) -> pd.Series:
 # ---------------------------------------------------------------------------
 
 def with_metrics(df: pd.DataFrame, nc: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Aggiunge invenduto, invenduto%, margine%, rating% (incl. NC)."""
+    """Aggiunge invenduto, invenduto%, margine%, rating% (incl. NC).
+
+    Margine vend % = (somma imponibile venduto - somma costo del venduto) /
+    somma imponibile venduto, per (stagione, produttore) sui dati filtrati.
+    """
     ncmap = {}
     if nc is not None and not nc.empty:
         ncmap = (nc.groupby(["stagione", "produttore"])["nc"].sum().to_dict())
@@ -241,7 +294,7 @@ def with_metrics(df: pd.DataFrame, nc: pd.DataFrame | None = None) -> pd.DataFra
     else:
         df["invenduto"] = df["acquistato"] - df["venduto"]
     df["invenduto %"] = _r_pct(df["invenduto"], df["acquistato"])
-    df["margine %"] = _r_pct(df["venduto"] - df["costo"], df["venduto"])
+    df["margine %"] = margine_vendita(df["venduto"], df["costo"])
     df["rating %"] = _r_pct(df["venduto"] - df["costo"] + df["nc"], df["venduto"], mult=100)
     return df
 
@@ -250,6 +303,15 @@ def _r_pct(num: pd.Series, den: pd.Series, mult: float = 100.0) -> pd.Series:
     """num/den in % con 2 decimale; 0 quando il denominatore e' nullo."""
     out = (num / den * mult).round(2)
     return out.where(den.ne(0), 0.0)
+
+
+def margine_vendita(venduto: pd.Series, costo: pd.Series) -> pd.Series:
+    """Margine vend % = (Σ imponibile venduto − Σ costo del venduto) / Σ imponibile venduto.
+
+    Unica fonte del valore mostrato nella tabella di dettaglio e nell'export Excel.
+    `venduto` e `costo` sono gia' le somme per (stagione, produttore).
+    """
+    return _r_pct(venduto - costo, venduto)
 
 
 # ---------------------------------------------------------------------------

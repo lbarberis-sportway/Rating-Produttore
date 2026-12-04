@@ -1,0 +1,20 @@
+# Python / bytecode
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Ambienti virtuali
+.venv/
+venv/
+
+# Configurazioni locali / secrets
+.env
+.streamlit/secrets.toml
+
+# File di blocco temporanei di Excel
+~$*.xlsx
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

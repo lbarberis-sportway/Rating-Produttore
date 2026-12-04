@@ -13,7 +13,7 @@ import streamlit as st
 
 from modules.ratings import load_all, season_end
 
-_CACHE_VERSION = "8"  # bump per invalidare la cache (aggiunta tabella facets)
+_CACHE_VERSION = "10"  # bump: ripartizione NC 'ALL' per valore acquistato
 
 DATA_LABEL_FULL = "Fino al 31.03 (AI) / 30.09 (PE)"
 DATA_LABEL_RIDOTTO = "Fino al 28.02 (AI) / 31.08 (PE)"
@@ -152,13 +152,13 @@ def applica_filtri(data: dict, f: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Applica i filtri e ricalcola le metriche per produttore."""
     from modules.ratings import (aggregate, with_metrics, load_nc, conditions,
                                  add_descrizione, cat_omo as categoria_omoogenea,
-                                 apply_cutoff)
+                                 apply_cutoff, ripartisci_nc)
 
-    def _filter(df: pd.DataFrame) -> pd.DataFrame:
+    def _filter(df: pd.DataFrame, skip_cat: bool = False) -> pd.DataFrame:
         out = df
         if f.get("linea"):
             out = out[out["linea"].isin(f["linea"])]
-        if f.get("cat_omo"):
+        if f.get("cat_omo") and not skip_cat:
             out = out[categoria_omoogenea(out["cat_merc"]).isin(f["cat_omo"])]
         if f.get("produttore"):
             out = out[out["produttore"].isin(f["produttore"])]
@@ -171,15 +171,22 @@ def applica_filtri(data: dict, f: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     m = m[m["stagione"].isin(stag)]
     v = v[v["stagione"].isin(stag)]
 
+    # Pesi per la ripartizione delle NC 'ALL': tutti i filtri tranne la categoria,
+    # altrimenti il peso sarebbe 100% sulla categoria selezionata.
+    m_pesi = apply_cutoff(_filter(data["mavm01"], skip_cat=True),
+                          f.get("ridotto", False), "data reg")
+    m_pesi = m_pesi[m_pesi["stagione"].isin(stag)]
+
     # Rimanenze: stessi filtri di linea/categoria/produttore, ma nessun taglio
     # per data (i file sono alla data del 31.03/30.09)
     r = _filter(data["rimanenze"])
     r = r[r["stagione"].isin(stag)]
 
-    # NC: 'ALL' vale sempre; le categorie specifiche solo se incluse nel filtro
-    nc = load_nc()
+    # NC 'ALL': ripartite tra le categorie del produttore in base al valore
+    # acquistato; le NC con categoria specifica restano come oggi.
+    nc = ripartisci_nc(load_nc(), m_pesi)
     if f.get("cat_omo"):
-        nc = nc[nc["cat_omo"].isin(["ALL"] + f["cat_omo"])]
+        nc = nc[nc["cat_omo"].isin(f["cat_omo"]) | nc["cat_omo"].eq("ALL")]
 
     metrics = with_metrics(aggregate(m, v, r), nc)
 

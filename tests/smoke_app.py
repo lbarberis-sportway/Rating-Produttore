@@ -13,9 +13,9 @@ from streamlit.testing.v1 import AppTest
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-from modules.ratings import (apply_cutoff, cat_omo, load_all, load_nc,  # noqa: E402
-                             nc_rows, nc_sconosciuti, rating_table, season_end,
-                             season_pairs, single_seasons, _nc_mappa)
+from modules.ratings import (apply_cutoff, cat_omo, filter_values, load_all, load_nc,  # noqa: E402
+                             nc_rows, nc_sconosciuti, rating_table, ripartisci_nc,
+                             season_end, season_pairs, single_seasons, _nc_mappa)
 from modules.ui import filtri  # noqa: E402
 from modules.ui.filtri import _opzioni  # noqa: E402
 
@@ -49,9 +49,9 @@ opz_mon, _ = _opzioni(facets, sel_mon, "produttore")
 check("facets: MON restringe i produttori", "BAF" in opz_mon and len(opz_mon) < 200,
       f"{len(opz_mon)} produttori")
 sel_inval = {"stagione": [], "linea": [], "cat_omo": ["ZZZ"], "produttore": ["BAF"]}
-opz_inval, vuoto_inval = _opzioni(facets, sel_inval, "cat_omo")
+opz_inval, vuoto_inval = _opzioni(facets, sel_inval, "produttore")
 check("facets: combinazione vuota mantiene selezione e segnala vuoto",
-      "ZZZ" in opz_inval and vuoto_inval, str(opz_inval))
+      "BAF" in opz_inval and vuoto_inval, str(opz_inval))
 
 sub = metrics[metrics["stagione"] == "AI25"]
 ragg = data["rimanenze"].groupby(["stagione", "produttore"])["rimanenza"].sum()
@@ -84,7 +84,7 @@ check("season_pairs: due coppie per famiglia",
 check("single_seasons: famiglie miste isolate",
       single_seasons(["AI25", "PE25"]) == ["AI25", "PE25"])
 
-vals = filtri.filter_values(data["mavm01"], data["vevn01"])
+vals = filter_values(data["mavm01"], data["vevn01"])
 check("filtri: categoria omogenea a 3 lettere",
       "ABB" in vals["cat_omo"] and all(len(c) == 3 for c in vals["cat_omo"]))
 check("filtri: default AI24+AI25 (famiglia con chiusura piu' recente)",
@@ -108,6 +108,36 @@ check("NC: tutte le 73 righe applicate",
       len(nc_applicate) == 73 and abs(nc_applicate["nc"].sum() - 263737.70) < 0.05,
       f"{len(nc_applicate)} righe, {nc_applicate['nc'].sum():.2f}")
 
+# --- NC 'ALL': ripartizione per valore acquistato (esempio UNA) -------------
+nc_una = load_nc()
+nc_una = nc_una[nc_una["produttore"].eq("UNA") & nc_una["stagione"].eq("AI25")]
+m_una = data["mavm01"]
+m_una = m_una[m_una["produttore"].astype(str).str.upper().eq("UNA")
+              & m_una["stagione"].eq("AI25")].copy()
+m_una["cat_omo"] = cat_omo(m_una["cat_merc"])
+imp_cat = m_una.groupby("cat_omo")["imponibile"].sum().clip(lower=0)
+val_una = float(nc_una["nc"].iloc[0])
+atteso_bas = val_una * float(imp_cat["BAS"]) / float(imp_cat.sum())
+rip = ripartisci_nc(nc_una, m_una)
+check("NC ALL: divisa tra le categorie del produttore",
+      set(rip["cat_omo"]) == {"BAS", "FIT", "GOL"}
+      and abs(float(rip["nc"].sum()) - val_una) < 0.01,
+      str(rip.to_dict("records")))
+check("NC ALL: quota BAS proporzionale al valore acquistato",
+      abs(float(rip.loc[rip["cat_omo"].eq("BAS"), "nc"].iloc[0]) - atteso_bas) < 0.01,
+      f"{atteso_bas:.2f}")
+
+f_bas = {"linea": [], "stagioni": ["AI25"], "cat_omo": ["BAS"],
+         "ridotto": False, "produttore": ["UNA"]}
+met_bas, _ = filtri.applica_filtri(data, f_bas)
+val_bas = float(met_bas.loc[met_bas["produttore"].eq("UNA"), "nc"].sum())
+check("filtri: con categoria BAS solo la quota della NC",
+      abs(val_bas - atteso_bas) < 0.02, f"{val_bas:.2f} vs {atteso_bas:.2f}")
+met_tutte, _ = filtri.applica_filtri(data, {**f_bas, "cat_omo": []})
+val_tutte = float(met_tutte.loc[met_tutte["produttore"].eq("UNA"), "nc"].sum())
+check("filtri: senza categoria la NC totale resta invariata",
+      abs(val_tutte - val_una) < 0.02, f"{val_tutte:.2f} vs {val_una:.2f}")
+
 # --- 3) tabella RATING% (schema documento) ---------------------------------
 t = rating_table(metrics, "AI24", "AI25")
 for c in ["produttore", "descrizione", "rating % AI24", "rating % AI25",
@@ -117,6 +147,12 @@ check("rating_table: ∆ RATING% = AI25 - AI24",
       abs((t["rating % AI25"] - t["rating % AI24"] - t["delta rating %"]).fillna(0).max()) < 0.02)
 check("rating_table: ∆ INVENDUTO% = AI24 - AI25",
       abs((t["invenduto % AI24"] - t["invenduto % AI25"] - t["delta invenduto %"]).fillna(0).max()) < 0.02)
+
+# margine vend %: (Σ imponibile venduto - Σ costo del venduto) / Σ imponibile venduto
+_vend = metrics["venduto"].replace(0, float("nan"))
+_marg_atteso = ((metrics["venduto"] - metrics["costo"]) / _vend * 100).round(2).fillna(0.0)
+check("margine vend %: formula su somme per produttore/stagione",
+      (_marg_atteso - metrics["margine %"]).abs().max() < 0.01)
 
 # --- 4) AppTest end-to-end --------------------------------------------------
 at = AppTest.from_file(str(BASE / "app.py"), default_timeout=300)
@@ -227,5 +263,29 @@ check("export report: foglio comparativo + dettaglio",
       set(wb.sheetnames).issuperset({"RATING% AI24 vs AI25", "AI24"}), str(wb.sheetnames))
 det_cols = list(pd.read_excel(BytesIO(buf.getvalue()), sheet_name="AI24").columns)
 check("export dettaglio: INFO CONDIZIONI presente", "INFO CONDIZIONI" in det_cols, str(det_cols))
+
+# dettaglio ed export: la colonna Margine vend % usa la stessa formula
+m24 = metrics[metrics["stagione"].eq("AI24")]
+d24 = dettaglio.dettaglio_tabella(m24, cond, "AI24")
+check("dettaglio: colonna Marca rimossa", "Marca" not in d24.columns, str(list(d24.columns)))
+check("dettaglio: formato euro con al massimo 2 decimali",
+      dettaglio._fmt_euro(1234.5678) == "1.234,57 €" and dettaglio._fmt_euro(0) == "0,00 €")
+check("dettaglio: formato % fino a 2 decimali senza zeri inutili",
+      dettaglio._fmt_pct(42.567) == "42,57" and dettaglio._fmt_pct(42.5) == "42,5"
+      and dettaglio._fmt_pct(42.0) == "42")
+_html = dettaglio.style_dettaglio(d24).to_html()
+check("dettaglio: tre colonne importo formattate in €",
+      "€" in _html and all(c in _html for c in dettaglio.EURO_COLS))
+camp = d24.iloc[0]
+src = m24[m24["produttore"].eq(camp["Cod. produttore"])].iloc[0]
+check("dettaglio: Margine vend % = (venduto - costo)/venduto",
+      abs(float(camp["Margine vend %"]) - float(src["margine %"])) < 0.01,
+      f"{camp['Cod. produttore']}: {camp['Margine vend %']}")
+exp = dettaglio.export_frame(m24, cond, "AI24")
+check("export: colonna Margine vend % presente", "Margine vend %" in exp.columns,
+      str(list(exp.columns)))
+check("export: Margine vend % conforme al dettaglio",
+      abs(float(exp.iloc[0]["Margine vend %"]) - float(m24.iloc[0]["margine %"])) < 0.01)
+check("export: colonna Marca rimossa", "marca" not in exp.columns, str(list(exp.columns)))
 
 print("\nTUTTI I CHECK SUPERATI")
